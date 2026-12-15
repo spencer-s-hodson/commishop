@@ -18,6 +18,7 @@ import {
   evaluatePublishHourGate,
   matchupsEndingOn,
 } from "@/server/espn/power-ranking-publish-policy";
+import { deriveWeekScores } from "@/server/espn/power-rankings";
 
 export type ConnectedLeagueRow = {
   id: string;
@@ -104,6 +105,35 @@ async function previousEditionRanks(fantasyLeagueId: string) {
   });
 
   return new Map(entries.map((entry) => [entry.teamId, entry.rank]));
+}
+
+/**
+ * Each team's score for the edition's own matchup period (null for
+ * Preseason, or when the prior Match edition is missing).
+ */
+export async function getEditionWeekScores(edition: {
+  fantasyLeagueId: string;
+  kind: string;
+  throughMatchupPeriod: number;
+  entries: Array<{ teamId: number; avgScore: number }>;
+}) {
+  const period = edition.throughMatchupPeriod;
+  if (edition.kind !== "match" || period < 1) {
+    return deriveWeekScores(edition.entries, null, 0);
+  }
+  if (period === 1) return deriveWeekScores(edition.entries, null, 1);
+
+  const previous = await db.query.powerRankingEdition.findFirst({
+    where: and(
+      eq(powerRankingEdition.fantasyLeagueId, edition.fantasyLeagueId),
+      eq(powerRankingEdition.kind, "match"),
+      eq(powerRankingEdition.throughMatchupPeriod, period - 1),
+    ),
+    with: {
+      entries: { columns: { teamId: true, avgScore: true } },
+    },
+  });
+  return deriveWeekScores(edition.entries, previous?.entries ?? null, period);
 }
 
 /**

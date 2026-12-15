@@ -329,3 +329,36 @@ export function buildWinMatrix(
   }
   return winMatrix;
 }
+
+/**
+ * Each team's score in matchup period `throughPeriod` alone, derived from
+ * stored season averages: avg(N)·N − avg(N−1)·(N−1). Uses matchup results
+ * (not ESPN's live PF total), so it matches what each week actually scored.
+ * Returns null per team when the prior week's average isn't available.
+ */
+export function deriveWeekScores(
+  current: Array<{ teamId: number; avgScore: number }>,
+  previous: Array<{ teamId: number; avgScore: number }> | null,
+  throughPeriod: number,
+): Map<number, number | null> {
+  const prior = new Map(
+    (previous ?? []).map((entry) => [entry.teamId, entry.avgScore]),
+  );
+  return new Map(
+    current.map((entry) => {
+      if (throughPeriod < 1) return [entry.teamId, null];
+      if (throughPeriod === 1) {
+        return [entry.teamId, round1(entry.avgScore)];
+      }
+      const before = prior.get(entry.teamId);
+      if (before == null) return [entry.teamId, null];
+      const score =
+        entry.avgScore * throughPeriod - before * (throughPeriod - 1);
+      return [entry.teamId, Number.isFinite(score) ? round1(score) : null];
+    }),
+  );
+}
+
+function round1(value: number) {
+  return Math.round(value * 10) / 10;
+}

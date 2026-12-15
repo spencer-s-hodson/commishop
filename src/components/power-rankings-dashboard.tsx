@@ -138,6 +138,8 @@ export type PowerRankingRow = {
   losses: number;
   ties: number;
   pointsFor: number;
+  /** Points scored in this edition's matchup period alone. */
+  weekScore?: number | null;
   blurb: string | null;
 };
 

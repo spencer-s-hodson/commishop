@@ -17,6 +17,13 @@ const RULE = "#E1E4DA";
 const UP = "#1F7A3A";
 const DOWN = "#B42318";
 
+/** Gold / silver / bronze rank badges for the top three. */
+const PODIUM: Record<number, string> = {
+  1: "linear-gradient(135deg, #F8DC7A 0%, #E2AE2B 55%, #C9921A 100%)",
+  2: "linear-gradient(135deg, #F2F4F7 0%, #C5CBD3 55%, #A3ABB5 100%)",
+  3: "linear-gradient(135deg, #EDB386 0%, #C98048 55%, #A8612F 100%)",
+};
+
 export const SHARE_CARD_WIDTH = 1080;
 /**
  * Max write-up content per page, so header + body stay within about
@@ -113,14 +120,16 @@ function Logo({ row, size }: { row: PowerRankingRow; size: number }) {
 
 function Callout({
   label,
+  detail,
   row,
-  tone,
+  accent,
 }: {
   label: string;
+  /** Short stat shown after the label, e.g. "▲2" or "1,389". */
+  detail: string;
   row: PowerRankingRow;
-  tone: "up" | "down";
+  accent: string;
 }) {
-  const value = Math.abs(delta(row) ?? 0);
   return (
     <div
       style={{
@@ -138,15 +147,15 @@ function Callout({
       <div style={{ minWidth: 0 }}>
         <div
           style={{
-            color: tone === "up" ? VOLT : "#FF8A7A",
+            color: accent,
             fontSize: 22,
             fontWeight: 700,
             letterSpacing: "0.08em",
             textTransform: "uppercase",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
-          {label} {tone === "up" ? "▲" : "▼"}
-          {value}
+          {label} {detail}
         </div>
         <div
           style={{
@@ -178,8 +187,19 @@ export const PowerRankingsShareCard = forwardRef<
   const moved = rankings.filter((row) => (delta(row) ?? 0) !== 0);
   const riser = [...moved].sort((a, b) => delta(b)! - delta(a)!)[0];
   const faller = [...moved].sort((a, b) => delta(a)! - delta(b)!)[0];
-  const showCallouts =
+  const showMovers =
     riser != null && faller != null && delta(riser)! > 0 && delta(faller)! < 0;
+
+  const scored = rankings.filter(
+    (row): row is PowerRankingRow & { weekScore: number } =>
+      typeof row.weekScore === "number",
+  );
+  const topScorer = [...scored].sort((a, b) => b.weekScore - a.weekScore)[0];
+  const lowScorer = [...scored].sort((a, b) => a.weekScore - b.weekScore)[0];
+  const showScorers =
+    topScorer != null &&
+    lowScorer != null &&
+    topScorer.teamId !== lowScorer.teamId;
 
   return (
     <div
@@ -219,17 +239,54 @@ export const PowerRankingsShareCard = forwardRef<
         <div style={{ color: "#A9B09F", fontSize: 26, marginTop: 14 }}>
           {dateLabel}
         </div>
-        {showCallouts ? (
-          <div style={{ display: "flex", gap: 20, marginTop: 36 }}>
-            <Callout label="Biggest riser" row={riser} tone="up" />
-            <Callout label="Biggest drop" row={faller} tone="down" />
+        {showMovers || showScorers ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 16,
+              marginTop: 36,
+            }}
+          >
+            {showMovers ? (
+              <div style={{ display: "flex", gap: 16 }}>
+                <Callout
+                  label="Biggest riser"
+                  detail={`▲${delta(riser)!}`}
+                  row={riser}
+                  accent={VOLT}
+                />
+                <Callout
+                  label="Biggest drop"
+                  detail={`▼${Math.abs(delta(faller)!)}`}
+                  row={faller}
+                  accent="#FF8A7A"
+                />
+              </div>
+            ) : null}
+            {showScorers ? (
+              <div style={{ display: "flex", gap: 16 }}>
+                <Callout
+                  label="Top score"
+                  detail={formatPoints(topScorer.weekScore)}
+                  row={topScorer}
+                  accent="#F5C84C"
+                />
+                <Callout
+                  label="Low score"
+                  detail={formatPoints(lowScorer.weekScore)}
+                  row={lowScorer}
+                  accent="#9DB3C8"
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </header>
 
       <ol style={{ listStyle: "none", margin: 0, padding: "12px 56px 28px" }}>
         {rankings.map((row, index) => {
-          const top = row.rank === 1;
+          const podium = PODIUM[row.rank];
           const owner = firstName(row.ownerName);
           return (
             <li
@@ -251,7 +308,7 @@ export const PowerRankingsShareCard = forwardRef<
                   alignItems: "center",
                   justifyContent: "center",
                   borderRadius: 18,
-                  background: top ? VOLT : "transparent",
+                  background: podium ?? "transparent",
                   fontSize: 52,
                   fontWeight: 800,
                   fontStretch: "118%",
@@ -330,8 +387,8 @@ export function WriteupBlock({
             alignItems: "center",
             justifyContent: "center",
             borderRadius: 16,
-            background: row.rank === 1 ? VOLT : INK,
-            color: row.rank === 1 ? INK : "#FFFFFF",
+            background: PODIUM[row.rank] ?? INK,
+            color: PODIUM[row.rank] ? INK : "#FFFFFF",
             fontSize: 44,
             fontWeight: 800,
             fontStretch: "118%",

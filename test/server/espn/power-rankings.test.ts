@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   allPlayWinPctByTeam,
   computePowerRankings,
+  deriveWeekScores,
   minMaxNormalize,
   type PowerRankingWeeklyResult,
 } from "@/server/espn/power-rankings";
@@ -225,5 +226,39 @@ describe("allPlayWinPctByTeam", () => {
     assert.equal(allPlay.has(1), false);
     assert.equal(allPlay.get(3), 1);
     assert.equal(allPlay.get(2), 0.5);
+  });
+});
+
+describe("deriveWeekScores", () => {
+  it("backs a single week out of season averages", () => {
+    const scores = deriveWeekScores(
+      [
+        { teamId: 1, avgScore: 1100 },
+        { teamId: 2, avgScore: 1000 },
+      ],
+      [
+        { teamId: 1, avgScore: 1000 },
+        { teamId: 2, avgScore: 1050 },
+      ],
+      3,
+    );
+    // Team 1: 3300 − 2000 = 1300. Team 2: 3000 − 2100 = 900.
+    assert.equal(scores.get(1), 1300);
+    assert.equal(scores.get(2), 900);
+  });
+
+  it("uses the average itself in week 1 and null without a prior week", () => {
+    assert.equal(
+      deriveWeekScores([{ teamId: 1, avgScore: 987.6 }], null, 1).get(1),
+      987.6,
+    );
+    assert.equal(
+      deriveWeekScores([{ teamId: 1, avgScore: 1000 }], null, 4).get(1),
+      null,
+    );
+    assert.equal(
+      deriveWeekScores([{ teamId: 1, avgScore: 0 }], null, 0).get(1),
+      null,
+    );
   });
 });

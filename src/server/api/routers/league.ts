@@ -16,6 +16,7 @@ import { toDisplayLogoUrl } from "@/server/espn/logo-url";
 import {
   ensureEditionBlurbs,
   ensurePreseasonEdition,
+  getEditionWeekScores,
   getLatestPowerRankingEdition,
   getPowerRankingEditionById,
   listPowerRankingEditions,
@@ -359,6 +360,8 @@ export const leagueRouter = createTRPCRouter({
             });
           }
 
+          const weekScores = await getEditionWeekScores(edition);
+
           return {
             connectedLeagueId: league.id,
             leagueName: league.name,
@@ -388,6 +391,8 @@ export const leagueRouter = createTRPCRouter({
               sos: entry.dominance,
               avgScore: entry.avgScore,
               avgMov: entry.avgMov,
+              /** Points scored in this edition's matchup period alone. */
+              weekScore: weekScores.get(entry.teamId) ?? null,
               blurb: entry.blurb,
             })),
           };

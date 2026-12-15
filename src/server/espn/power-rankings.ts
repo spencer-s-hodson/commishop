@@ -1,12 +1,20 @@
 /**
  * Fantasy basketball power rankings.
  *
- * Weighted blend of:
- * - Record (H2H win%)
+ * Weighted blend of league z-scores (every factor scaled the same way, so the
+ * weights below are the weights you actually get):
+ * - Record (H2H win%) — wins still matter most
  * - All-play win% (each week, record vs every other team's score — strips
  *   matchup luck, e.g. a 2nd-best score that lost to the 1st)
- * - Scoring (average weekly points for — rewards streaming / high PF)
- * - Strength of schedule (avg of opponent win% and opponent all-play win%)
+ * - Recent form (avg points over the last few matchup periods — lets hot and
+ *   cold streaks move teams)
+ * - Season scoring (average weekly points for)
+ *
+ * Strength of schedule is reported for context but is NOT in the formula.
+ * In a points league your opponent can't change your score, and all-play
+ * already removes schedule luck — so SOS would only double-count luck. The
+ * reported SOS is record-neutral: each opponent's all-play win% with the
+ * ranked team's own scores removed, so winning never lowers your SOS.
  *
  * Margin of victory is intentionally unused: fantasy "defense" isn't a thing —
  * PA / opponent quality is about who you faced, not stopping them.
@@ -30,8 +38,12 @@ export type PowerRankingTeamInput = {
 export type PowerRankingComputed = {
   teamId: number;
   rank: number;
+  /** 0–1; 0.5 is a league-average team. */
   powerScore: number;
-  /** Avg of opponent win% and opponent all-play win% (0–1). Higher = tougher schedule. */
+  /**
+   * Avg opponent all-play win% (0–1), excluding comparisons against this
+   * team. Higher = tougher schedule. Context only — not in powerScore.
+   */
   sos: number;
   avgScore: number;
   /** Retained for storage/compat; not used in the power formula. */
@@ -42,15 +54,25 @@ export type PowerRankingComputed = {
   ties: number;
 };
 
-const WEIGHT_RECORD = 0.3;
-const WEIGHT_ALL_PLAY = 0.2;
-const WEIGHT_SCORING = 0.3;
-const WEIGHT_SOS = 0.2;
+export const POWER_WEIGHTS = {
+  record: 0.35,
+  allPlay: 0.25,
+  recentForm: 0.25,
+  seasonScoring: 0.15,
+} as const;
+
+/** Matchup periods that count as "recent form". */
+export const RECENT_FORM_PERIODS = 3;
 
 function winPct(wins: number, losses: number, ties: number) {
   const games = wins + losses + ties;
   if (games === 0) return 0;
   return (wins + ties * 0.5) / games;
+}
+
+function mean(values: number[]) {
+  if (values.length === 0) return 0;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 /** Map value into [0, 1] within the league distribution. Flat → 0.5. */
@@ -64,6 +86,29 @@ export function minMaxNormalize(values: number[], value: number): number {
   }
   if (max === min) return 0.5;
   return (value - min) / (max - min);
+}
+
+/** Standard score within the league distribution. Flat → 0. */
+export function zScore(values: number[], value: number): number {
+  if (values.length === 0) return 0;
+  const avg = mean(values);
+  const variance = mean(values.map((entry) => (entry - avg) ** 2));
+  if (variance === 0) return 0;
+  return (value - avg) / Math.sqrt(variance);
+}
+
+/** Standard normal CDF (Abramowitz–Stegun 7.1.26 erf approximation). */
+function normalCdf(z: number): number {
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const poly =
+    t *
+    (0.254829592 +
+      t *
+        (-0.284496736 +
+          t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const erf = 1 - poly * Math.exp(-x * x);
+  return z >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
 }
 
 function recordFromResults(teamResults: PowerRankingWeeklyResult[]) {
@@ -81,19 +126,28 @@ function recordFromResults(teamResults: PowerRankingWeeklyResult[]) {
 /**
  * All-play win% per team: each week, a team "plays" every other team that
  * reported a score that week (ties count half), averaged across weeks.
+ *
+ * `excludeTeamId` drops that team from the field, so an opponent's all-play
+ * can be measured without the games it "played" against the ranked team.
  */
 export function allPlayWinPctByTeam(
   results: PowerRankingWeeklyResult[],
+  excludeTeamId?: number,
 ): Map<number, number> {
+  const field =
+    excludeTeamId == null
+      ? results
+      : results.filter((result) => result.teamId !== excludeTeamId);
+
   const scoresByPeriod = new Map<number, number[]>();
-  for (const result of results) {
+  for (const result of field) {
     const list = scoresByPeriod.get(result.period) ?? [];
     list.push(result.score);
     scoresByPeriod.set(result.period, list);
   }
 
   const weeklyPctsByTeam = new Map<number, number[]>();
-  for (const result of results) {
+  for (const result of field) {
     const weekScores = scoresByPeriod.get(result.period) ?? [];
     const opponents = weekScores.length - 1;
     if (opponents <= 0) continue;
@@ -111,10 +165,7 @@ export function allPlayWinPctByTeam(
 
   const allPlay = new Map<number, number>();
   for (const [teamId, pcts] of weeklyPctsByTeam) {
-    allPlay.set(
-      teamId,
-      pcts.reduce((sum, value) => sum + value, 0) / pcts.length,
-    );
+    allPlay.set(teamId, mean(pcts));
   }
   return allPlay;
 }
@@ -136,83 +187,63 @@ export function computePowerRankings(
     resultsByTeam.set(result.teamId, list);
   }
 
-  const winPctByTeam = new Map<number, number>();
-  for (const teamId of teamIds) {
-    const teamResults = resultsByTeam.get(teamId) ?? [];
-    const record = recordFromResults(teamResults);
-    winPctByTeam.set(teamId, winPct(record.wins, record.losses, record.ties));
-  }
-
   const allPlayByTeam = allPlayWinPctByTeam(results);
+  const recentPeriods = new Set(
+    [...new Set(results.map((result) => result.period))]
+      .sort((a, b) => b - a)
+      .slice(0, RECENT_FORM_PERIODS),
+  );
 
-  type TeamStats = {
-    teamId: number;
-    wins: number;
-    losses: number;
-    ties: number;
-    winPct: number;
-    allPlayPct: number;
-    avgScore: number;
-    avgMov: number;
-    sos: number;
-    weeksPlayed: number;
-  };
-
-  const stats: TeamStats[] = teamIds.map((teamId) => {
+  const stats = teamIds.map((teamId) => {
     const teamResults = resultsByTeam.get(teamId) ?? [];
     const weeksPlayed = teamResults.length;
     const record = recordFromResults(teamResults);
-    const avgScore =
-      weeksPlayed > 0
-        ? teamResults.reduce((sum, row) => sum + row.score, 0) / weeksPlayed
-        : 0;
-    const avgMov =
-      weeksPlayed > 0
-        ? teamResults.reduce((sum, row) => sum + row.mov, 0) / weeksPlayed
-        : 0;
-
-    const opponentPcts = teamResults.map(
-      (row) =>
-        ((winPctByTeam.get(row.opponentId) ?? 0) +
-          (allPlayByTeam.get(row.opponentId) ?? 0)) /
-        2,
+    const avgScore = mean(teamResults.map((row) => row.score));
+    const avgMov = mean(teamResults.map((row) => row.mov));
+    const recentScore = mean(
+      teamResults
+        .filter((row) => recentPeriods.has(row.period))
+        .map((row) => row.score),
     );
-    const sos =
-      opponentPcts.length > 0
-        ? opponentPcts.reduce((sum, value) => sum + value, 0) /
-          opponentPcts.length
-        : 0;
+
+    // Record-neutral SOS: opponent strength measured without this team.
+    const allPlayWithoutTeam =
+      teamResults.length > 0 ? allPlayWinPctByTeam(results, teamId) : null;
+    const sos = mean(
+      teamResults.map((row) => allPlayWithoutTeam?.get(row.opponentId) ?? 0),
+    );
 
     return {
       teamId,
-      wins: record.wins,
-      losses: record.losses,
-      ties: record.ties,
-      winPct: winPctByTeam.get(teamId) ?? 0,
+      ...record,
+      winPct: winPct(record.wins, record.losses, record.ties),
       allPlayPct: allPlayByTeam.get(teamId) ?? 0,
       avgScore,
+      recentScore,
       avgMov,
       sos,
       weeksPlayed,
     };
   });
 
-  const avgScores = stats.map((row) => row.avgScore);
-  const sosValues = stats.map((row) => row.sos);
+  const column = (pick: (row: (typeof stats)[number]) => number) =>
+    stats.map(pick);
+  const winPcts = column((row) => row.winPct);
+  const allPlays = column((row) => row.allPlayPct);
+  const recentScores = column((row) => row.recentScore);
+  const avgScores = column((row) => row.avgScore);
 
-  const computed: PowerRankingComputed[] = stats.map((row) => {
-    const scoringComponent = minMaxNormalize(avgScores, row.avgScore);
-    const sosComponent = minMaxNormalize(sosValues, row.sos);
-    const powerScore =
-      WEIGHT_RECORD * row.winPct +
-      WEIGHT_ALL_PLAY * row.allPlayPct +
-      WEIGHT_SCORING * scoringComponent +
-      WEIGHT_SOS * sosComponent;
+  const computed = stats.map((row) => {
+    const composite =
+      POWER_WEIGHTS.record * zScore(winPcts, row.winPct) +
+      POWER_WEIGHTS.allPlay * zScore(allPlays, row.allPlayPct) +
+      POWER_WEIGHTS.recentForm * zScore(recentScores, row.recentScore) +
+      POWER_WEIGHTS.seasonScoring * zScore(avgScores, row.avgScore);
 
     return {
       teamId: row.teamId,
       rank: 0,
-      powerScore: Number(powerScore.toFixed(4)),
+      powerScore: Number(normalCdf(composite).toFixed(4)),
       sos: Number(row.sos.toFixed(4)),
       avgScore: row.avgScore,
       avgMov: row.avgMov,
@@ -220,20 +251,25 @@ export function computePowerRankings(
       wins: row.wins,
       losses: row.losses,
       ties: row.ties,
+      allPlayPct: row.allPlayPct,
+      winPct: row.winPct,
     };
   });
 
   computed.sort((a, b) => {
     if (b.powerScore !== a.powerScore) return b.powerScore - a.powerScore;
+    if (b.winPct !== a.winPct) return b.winPct - a.winPct;
+    if (b.allPlayPct !== a.allPlayPct) return b.allPlayPct - a.allPlayPct;
     if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
-    if (b.sos !== a.sos) return b.sos - a.sos;
     return a.teamId - b.teamId;
   });
 
-  return computed.map((row, index) => ({
-    ...row,
-    rank: index + 1,
-  }));
+  return computed.map(
+    ({ allPlayPct: _allPlayPct, winPct: _winPct, ...row }, index) => ({
+      ...row,
+      rank: index + 1,
+    }),
+  );
 }
 
 /** @deprecated Kept for older tests / imports — win-matrix helpers no longer drive rankings. */

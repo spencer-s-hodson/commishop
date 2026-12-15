@@ -127,12 +127,12 @@ export const powerRankingBlurbRequestSchema = z.object({
     kind: z.enum(["preseason", "match"]),
     throughMatchupPeriod: z.number().int().nonnegative(),
   }),
-    leagueBenchmarks: z.object({
-      avgPointsFor: z.number(),
-      avgPointsAgainst: z.number(),
-      avgScore: z.number(),
-      avgPowerScore: z.number(),
-    }),
+  leagueBenchmarks: z.object({
+    avgPointsFor: z.number(),
+    avgPointsAgainst: z.number(),
+    avgScore: z.number(),
+    avgPowerScore: z.number(),
+  }),
   teams: z.array(blurbTeamSchema).min(1),
 });
 
@@ -190,8 +190,8 @@ export const POWER_RANKING_BLURB_SYSTEM_PROMPT = `You write the weekly power-ran
 ### Match editions (results exist)
 Cover the ranking case with these pillars (in plain English — most blurbs should hit record, scoring, and schedule):
 1. **Record** — wins-losses (and ties if any).
-2. **Points for / average score** — high PF means the lineup (and streaming) is cooking; call that out.
-3. **Strength of schedule** — say whether the slate has been tough, average, or soft using \`scheduleDifficulty\` + \`sosRank\`, but **justify it by naming opponents** from \`recentResults\` (and their records/ranks when useful). Example vibe: "a soft run through **Beta** and **Gamma**" or "already seen **Alpha** and **Delta** at full roar." Never invent opponents.
+2. **Points for / average score** — high PF means the lineup (and streaming) is cooking; call that out. Recent form counts too: if \`recentResults\` show a hot or cold streak, say so.
+3. **Strength of schedule** — context for whether the record is lucky or earned (it does not move the ranking itself). Say whether the slate has been tough, average, or soft using \`scheduleDifficulty\` + \`sosRank\`, but **justify it by naming opponents** from \`recentResults\` (and their records/ranks when useful). Example vibe: "a soft run through **Beta** and **Gamma**" or "already seen **Alpha** and **Delta** at full roar." Never invent opponents.
 4. **Points against** — as a schedule signal ("loud weeks from strong opponents"), never as defense.
 5. **Upcoming opponents** — name them when useful.
 6. **Streaming signal** — only when \`streamingSignal.applicable\` and flags support it.
@@ -300,7 +300,7 @@ export type BlurbEntrySeed = {
   pointsAgainst: number;
   avgScore: number;
   avgMov: number;
-  /** Strength of schedule (average opponent win%). */
+  /** Strength of schedule (avg opponent all-play win%, excluding this team). */
   sos: number;
 };
 

@@ -109,10 +109,14 @@ async function previousEditionRanks(fantasyLeagueId: string) {
 /**
  * Fill missing blurbs for an edition (idempotent). Safe to call on read / cron.
  * Pass `{ force: true }` to regenerate blurbs for every team in the edition.
+ *
+ * ESPN roster/injury context is always *current*, so by default it is only
+ * used for Preseason and the latest edition — otherwise an old week's copy
+ * would cite today's injuries. Override with `withRoster`.
  */
 export async function ensureEditionBlurbs(
   editionId: string,
-  options?: { force?: boolean },
+  options?: { force?: boolean; withRoster?: boolean },
 ) {
   const edition = await db.query.powerRankingEdition.findFirst({
     where: eq(powerRankingEdition.id, editionId),
@@ -149,18 +153,25 @@ export async function ensureEditionBlurbs(
       rankByTeamId,
     });
 
+    const latest = await getLatestPowerRankingEdition(edition.fantasyLeagueId);
+    const withRoster =
+      options?.withRoster ??
+      (edition.kind === "preseason" || latest?.id === edition.id);
+
     let rosterByTeam = null;
-    try {
-      rosterByTeam = await fetchEspnBlurbRosterContext(
-        league.espnLeagueId,
-        league.seasonYear,
-        credentialsFor(league),
-      );
-    } catch (error) {
-      console.warn(
-        `[power-rankings] roster context unavailable for edition ${editionId}:`,
-        error,
-      );
+    if (withRoster) {
+      try {
+        rosterByTeam = await fetchEspnBlurbRosterContext(
+          league.espnLeagueId,
+          league.seasonYear,
+          credentialsFor(league),
+        );
+      } catch (error) {
+        console.warn(
+          `[power-rankings] roster context unavailable for edition ${editionId}:`,
+          error,
+        );
+      }
     }
 
     const request = buildPowerRankingBlurbRequest({

@@ -462,9 +462,8 @@ export function PowerRankingsDashboard() {
             </p>
             <p>
               This is unique from every later edition: Match rankings blend
-              record, scoring (points for), and strength of schedule (who
-              you&apos;ve actually faced), and lock after each matchup period
-              ends. Preseason has no results yet.
+              record, all-play record, recent form, and season scoring, and lock
+              after each matchup period ends. Preseason has no results yet.
             </p>
           </AlertDescription>
         </Alert>
@@ -515,9 +514,10 @@ export function PowerRankingsDashboard() {
           </li>
           <li>
             <span className="text-foreground font-medium">Match editions</span>{" "}
-            — 40% win% + 35% points for + 25% strength of schedule (avg opponent
-            win%). Margin of victory doesn&apos;t count. Locked after the
-            matchup ends.
+            — 35% win% + 25% all-play win% (your record if you played every team
+            every week) + 25% recent form (last 3 weeks&apos; points) + 15%
+            season points for. Strength of schedule and margin of victory
+            don&apos;t count. Locked after the matchup ends.
           </li>
           <li>
             <span className="text-foreground font-medium">Δ</span> — vs prior

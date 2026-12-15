@@ -54,8 +54,8 @@ describe("computePowerRankings", () => {
     assert.equal(byId[1]!.wins, 2);
     assert.equal(byId[1]!.losses, 0);
     assert.ok(byId[1]!.sos < byId[2]!.sos);
-    // High-scoring B with tougher slate should outrank soft-schedule A
-    // despite worse record — SOS + PF matter.
+    // High-scoring B should outrank soft-schedule A despite a worse record —
+    // all-play + PF expose A's 1/3 weekly all-play.
     assert.ok(
       byId[2]!.rank <= byId[1]!.rank,
       `expected B rank (${byId[2]!.rank}) <= A rank (${byId[1]!.rank})`,
@@ -103,6 +103,99 @@ describe("computePowerRankings", () => {
   });
 });
 
+/** Weekly H2H pairs → both sides' results. */
+function games(
+  pairs: Array<
+    [period: number, a: number, aScore: number, b: number, bScore: number]
+  >,
+): PowerRankingWeeklyResult[] {
+  return pairs.flatMap(([period, a, aScore, b, bScore]) => [
+    { period, teamId: a, opponentId: b, score: aScore, mov: aScore - bScore },
+    { period, teamId: b, opponentId: a, score: bScore, mov: bScore - aScore },
+  ]);
+}
+
+describe("computePowerRankings — fairness to strong records", () => {
+  it("winning a game never lowers a team's SOS", () => {
+    const teams = [1, 2, 3, 4].map((teamId) => ({ teamId }));
+    const base: Array<[number, number, number, number, number]> = [
+      [1, 1, 100, 2, 90],
+      [1, 3, 95, 4, 85],
+      [2, 1, 100, 3, 92],
+      [2, 2, 96, 4, 88],
+    ];
+    // Same opponent scores; team 1 now loses week 2 instead of winning.
+    const lost = base.map((row) =>
+      row[0] === 2 && row[1] === 1
+        ? ([2, 1, 80, 3, 92] as [number, number, number, number, number])
+        : row,
+    );
+
+    const won = computePowerRankings(teams, games(base)).find(
+      (row) => row.teamId === 1,
+    )!;
+    const lostRow = computePowerRankings(teams, games(lost)).find(
+      (row) => row.teamId === 1,
+    )!;
+
+    assert.equal(won.wins, 2);
+    assert.equal(lostRow.wins, 1);
+    assert.equal(won.sos, lostRow.sos);
+  });
+
+  it("a much better record wins when scoring is nearly tied", () => {
+    // Teams 1 and 2 never meet and trade the higher score week to week;
+    // team 2 edges season points. Team 1 goes 7-1; team 2 goes 4-4 against
+    // tougher draws.
+    const teams = [1, 2, 3, 4].map((teamId) => ({ teamId }));
+    const pairs: Array<[number, number, number, number, number]> = [];
+    for (let week = 1; week <= 8; week++) {
+      const even = week % 2 === 0;
+      pairs.push([week, 1, even ? 103 : 100, 3, week === 8 ? 110 : 90]);
+      pairs.push([week, 2, 102, 4, even ? 105 : 95]);
+    }
+
+    const rankings = computePowerRankings(teams, games(pairs));
+    const byId = Object.fromEntries(rankings.map((row) => [row.teamId, row]));
+
+    assert.equal(byId[1]!.wins, 7);
+    assert.equal(byId[2]!.wins, 4);
+    assert.ok(byId[2]!.avgScore > byId[1]!.avgScore);
+    assert.equal(byId[1]!.rank, 1);
+  });
+
+  it("recent form breaks a tie between equal season résumés", () => {
+    // Teams 1 and 2: same record, same season points. Team 1 started hot,
+    // team 2 is hot now.
+    const teams = [1, 2, 3, 4].map((teamId) => ({ teamId }));
+    const team1 = [130, 130, 130, 90, 90, 90];
+    const team2 = [90, 90, 90, 130, 130, 130];
+    const pairs: Array<[number, number, number, number, number]> =
+      team1.flatMap((score, index) => [
+        [index + 1, 1, score, 3, 80] as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ],
+        [index + 1, 2, team2[index]!, 4, 80] as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ],
+      ]);
+
+    const rankings = computePowerRankings(teams, games(pairs));
+    const byId = Object.fromEntries(rankings.map((row) => [row.teamId, row]));
+
+    assert.equal(byId[1]!.avgScore, byId[2]!.avgScore);
+    assert.ok(byId[2]!.rank < byId[1]!.rank);
+  });
+});
+
 describe("allPlayWinPctByTeam", () => {
   it("scores each week against every other team", () => {
     const allPlay = allPlayWinPctByTeam([
@@ -117,5 +210,20 @@ describe("allPlayWinPctByTeam", () => {
     assert.equal(allPlay.get(1), 0.5);
     assert.equal(allPlay.get(2), 1 / 3);
     assert.equal(allPlay.get(4), 0);
+  });
+
+  it("can measure the field without one team", () => {
+    const allPlay = allPlayWinPctByTeam(
+      [
+        { period: 1, teamId: 1, opponentId: 2, score: 100, mov: 10 },
+        { period: 1, teamId: 2, opponentId: 1, score: 90, mov: -10 },
+        { period: 1, teamId: 3, opponentId: 4, score: 95, mov: 15 },
+        { period: 1, teamId: 4, opponentId: 3, score: 80, mov: -15 },
+      ],
+      1,
+    );
+    assert.equal(allPlay.has(1), false);
+    assert.equal(allPlay.get(3), 1);
+    assert.equal(allPlay.get(2), 0.5);
   });
 });

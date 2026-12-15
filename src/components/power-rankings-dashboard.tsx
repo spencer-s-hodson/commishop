@@ -18,7 +18,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PowerRankingsShareCard } from "@/components/power-rankings-share-card";
+import { BlurbText } from "@/components/blurb-text";
+import { PowerRankingsShareButton } from "@/components/power-rankings-share-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { copyElementAsPng } from "@/lib/export-element";
 import {
@@ -36,46 +37,6 @@ function formatRecord(wins: number, losses: number, ties: number) {
 
 function formatScore(score: number) {
   return Number.isInteger(score) ? String(score) : score.toFixed(1);
-}
-
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Bold fantasy team names in blurbs. Honors model `**name**` markers and also
- * emphasizes any bare matches from the current edition roster.
- */
-function BlurbText({ text, teamNames }: { text: string; teamNames: string[] }) {
-  const names = [...new Set(teamNames.filter(Boolean))].sort(
-    (a, b) => b.length - a.length,
-  );
-
-  let working = text.replace(/\*\*/g, "");
-  if (names.length > 0) {
-    const pattern = new RegExp(`(${names.map(escapeRegExp).join("|")})`, "g");
-    working = working.replace(pattern, "**$1**");
-  }
-
-  const parts = working
-    .split(/(\*\*[^*]+\*\*)/g)
-    .filter((part) => part.length > 0);
-
-  return (
-    <>
-      {parts.map((part, index) => {
-        const match = /^\*\*([^*]+)\*\*$/.exec(part);
-        if (match) {
-          return (
-            <strong key={index} className="text-foreground font-semibold">
-              {match[1]}
-            </strong>
-          );
-        }
-        return <span key={index}>{part}</span>;
-      })}
-    </>
-  );
 }
 
 function formatPublishedAt(value: Date | string) {
@@ -244,7 +205,6 @@ export function PowerRankingsDashboard() {
   );
   const [exportError, setExportError] = useState<string | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
-  const shareCardRef = useRef<HTMLDivElement>(null);
 
   const editionsQuery = api.league.powerRankings.editions.useQuery(
     { leagueId: activeLeagueId! },
@@ -341,8 +301,8 @@ export function PowerRankingsDashboard() {
   const isPreseason = edition.kind === "preseason";
   const isLatest = edition.id === editionsQuery.data?.latestEditionId;
 
-  async function handleCopyAsImage(target: "card" | "full") {
-    const node = target === "card" ? shareCardRef.current : exportRef.current;
+  async function handleCopyFullPage() {
+    const node = exportRef.current;
     if (!node || copyState === "copying") return;
 
     setExportError(null);
@@ -421,53 +381,43 @@ export function PowerRankingsDashboard() {
 
           <div className="flex flex-col gap-1">
             <span className="invisible text-xs font-medium" aria-hidden>
-              Copy
+              Share
             </span>
             <div className="flex">
-              <Button
-                variant="outline"
-                size="lg"
-                className="gap-1.5 rounded-r-none"
-                disabled={copyState === "copying"}
-                onClick={() => {
-                  void handleCopyAsImage("card");
-                }}
-              >
-                {copyState === "copied" ? <CheckIcon /> : <ClipboardCopyIcon />}
-                {copyState === "copying"
-                  ? "Copying…"
-                  : copyState === "copied"
-                    ? "Copied"
-                    : "Copy as image"}
-              </Button>
+              <PowerRankingsShareButton
+                leagueName={leagueName}
+                editionLabel={edition.label}
+                dateLabel={formatPublishedAt(edition.publishedAt)}
+                rankings={rankings}
+                onError={setExportError}
+              />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
                     <Button
-                      variant="outline"
                       size="lg"
-                      className="-ml-px rounded-l-none px-2"
+                      className="border-l-primary-foreground/20 rounded-l-none border-l px-2"
                       disabled={copyState === "copying"}
-                      aria-label="More copy options"
+                      aria-label="More export options"
                     />
                   }
                 >
-                  <ChevronDownIcon className="opacity-60" />
+                  {copyState === "copied" ? (
+                    <CheckIcon />
+                  ) : (
+                    <ChevronDownIcon className="opacity-70" />
+                  )}
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-56">
+                <DropdownMenuContent align="end" className="min-w-60">
                   <DropdownMenuItem
                     onClick={() => {
-                      void handleCopyAsImage("card");
+                      void handleCopyFullPage();
                     }}
                   >
-                    Rankings card (for group chat)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      void handleCopyAsImage("full");
-                    }}
-                  >
-                    Full page with write-ups
+                    <ClipboardCopyIcon />
+                    {copyState === "copying"
+                      ? "Copying…"
+                      : "Copy full page as one image"}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -503,20 +453,6 @@ export function PowerRankingsDashboard() {
           </AlertDescription>
         </Alert>
       ) : null}
-
-      {/* Off-screen, fixed-width card captured by "Copy as image". */}
-      <div
-        aria-hidden
-        className="pointer-events-none fixed top-0 -left-[20000px]"
-      >
-        <PowerRankingsShareCard
-          ref={shareCardRef}
-          leagueName={leagueName}
-          editionLabel={edition.label}
-          dateLabel={formatPublishedAt(edition.publishedAt)}
-          rankings={rankings}
-        />
-      </div>
 
       <div
         ref={exportRef}

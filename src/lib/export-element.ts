@@ -1,4 +1,4 @@
-import { toBlob } from "html-to-image";
+import { toBlob, toCanvas } from "html-to-image";
 
 import { resolveImageMime } from "@/lib/image-mime";
 
@@ -161,4 +161,31 @@ export async function copyElementAsPng(node: HTMLElement) {
 /** Capture `node` as a PNG Blob (for previews and tests). */
 export function captureElementAsPng(node: HTMLElement) {
   return captureElementBlob(node);
+}
+
+/**
+ * Capture `node` as JPEG bytes plus pixel size — the page format the share
+ * PDF embeds. 1.5× (1620px wide) stays sharp when zoomed on a phone while
+ * keeping the file small enough to send in a group chat.
+ */
+export async function captureElementAsJpeg(node: HTMLElement) {
+  const options = {
+    pixelRatio: 1.5,
+    backgroundColor: resolveBackgroundColor(node),
+    includeQueryParams: true,
+  };
+  const canvas = await withInlinedImages(node, async () => {
+    if (isWebKit()) await toCanvas(node, options).catch(() => null);
+    return toCanvas(node, options);
+  });
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/jpeg", 0.88),
+  );
+  if (!blob) throw new Error("Failed to capture image.");
+  return {
+    blob,
+    jpeg: new Uint8Array(await blob.arrayBuffer()),
+    width: canvas.width,
+    height: canvas.height,
+  };
 }

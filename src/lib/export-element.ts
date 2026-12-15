@@ -1,5 +1,7 @@
 import { toBlob } from "html-to-image";
 
+import { resolveImageMime } from "@/lib/image-mime";
+
 function resolveBackgroundColor(node: HTMLElement) {
   const fromNode = getComputedStyle(node).backgroundColor;
   if (
@@ -20,45 +22,91 @@ function resolveBackgroundColor(node: HTMLElement) {
   return "#ffffff";
 }
 
-function withAvatarFallbacksOnly<T>(node: HTMLElement, run: () => Promise<T>) {
+function blobToDataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === "string"
+        ? resolve(reader.result)
+        : reject(new Error("Read failed"));
+    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function imageToDataUrl(src: string) {
+  // Same-origin only: cookies reach our ESPN logo proxy, while cross-origin
+  // CDNs that answer `Access-Control-Allow-Origin: *` reject credentialed
+  // requests.
+  const response = await fetch(src, { credentials: "same-origin" });
+  if (!response.ok) throw new Error(`Image ${response.status}: ${src}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const type = resolveImageMime(response.headers.get("content-type"), bytes);
+  return blobToDataUrl(new Blob([bytes], { type }));
+}
+
+/**
+ * Swap every <img> in `node` for an inlined data URL (with a sniffed MIME type)
+ * and wait for it to decode before capture. html-to-image otherwise refetches
+ * each image itself, keys its cache without the query string (every proxied
+ * ESPN upload shares one path), and Safari may snapshot before large raster
+ * logos decode. Images that still fail are hidden so initials show through.
+ */
+async function withInlinedImages<T>(node: HTMLElement, run: () => Promise<T>) {
   const images = Array.from(node.querySelectorAll("img"));
-  const fallbacks = Array.from(
-    node.querySelectorAll<HTMLElement>('[data-slot="avatar-fallback"]'),
+  const restore: Array<() => void> = [];
+
+  await Promise.all(
+    images.map(async (img) => {
+      const src = img.currentSrc || img.src;
+      if (!src || src.startsWith("data:")) return;
+      const previousSrc = img.getAttribute("src");
+      const previousSrcset = img.getAttribute("srcset");
+      const previousDisplay = img.style.display;
+      try {
+        const dataUrl = await imageToDataUrl(src);
+        img.removeAttribute("srcset");
+        img.src = dataUrl;
+        await img.decode().catch(() => undefined);
+        restore.push(() => {
+          if (previousSrcset != null)
+            img.setAttribute("srcset", previousSrcset);
+          if (previousSrc != null) img.setAttribute("src", previousSrc);
+        });
+      } catch {
+        img.style.display = "none";
+        restore.push(() => {
+          img.style.display = previousDisplay;
+        });
+      }
+    }),
   );
 
-  const previousImageDisplay = images.map((img) => img.style.display);
-  const previousFallbackDisplay = fallbacks.map((el) => el.style.display);
+  try {
+    return await run();
+  } finally {
+    restore.forEach((undo) => undo());
+  }
+}
 
-  images.forEach((img) => {
-    img.style.display = "none";
-  });
-  fallbacks.forEach((el) => {
-    el.style.display = "flex";
-  });
-
-  return run().finally(() => {
-    images.forEach((img, index) => {
-      img.style.display = previousImageDisplay[index] ?? "";
-    });
-    fallbacks.forEach((el, index) => {
-      el.style.display = previousFallbackDisplay[index] ?? "";
-    });
-  });
+function isWebKit() {
+  const ua = navigator.userAgent;
+  return ua.includes("AppleWebKit") && !/Chrome|Chromium|Edg|CriOS/.test(ua);
 }
 
 async function captureElementBlob(node: HTMLElement) {
   const options = {
-    cacheBust: true,
     pixelRatio: 2,
     backgroundColor: resolveBackgroundColor(node),
+    includeQueryParams: true,
   };
 
-  try {
-    return await toBlob(node, options);
-  } catch {
-    // ESPN (and other) logos often lack CORS headers; fall back to initials.
-    return withAvatarFallbacksOnly(node, () => toBlob(node, options));
-  }
+  return withInlinedImages(node, async () => {
+    // Safari often drops images from the first SVG render; a warm-up pass
+    // primes them so the second capture is complete.
+    if (isWebKit()) await toBlob(node, options).catch(() => null);
+    return toBlob(node, options);
+  });
 }
 
 function assertClipboardImageSupport() {
@@ -108,4 +156,9 @@ export async function copyElementAsPng(node: HTMLElement) {
         : new Error("Couldn’t copy image to the clipboard.");
     }
   }
+}
+
+/** Capture `node` as a PNG Blob (for previews and tests). */
+export function captureElementAsPng(node: HTMLElement) {
+  return captureElementBlob(node);
 }

@@ -18,6 +18,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { PowerRankingsShareCard } from "@/components/power-rankings-share-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { copyElementAsPng } from "@/lib/export-element";
 import {
@@ -243,6 +244,7 @@ export function PowerRankingsDashboard() {
   );
   const [exportError, setExportError] = useState<string | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
+  const shareCardRef = useRef<HTMLDivElement>(null);
 
   const editionsQuery = api.league.powerRankings.editions.useQuery(
     { leagueId: activeLeagueId! },
@@ -339,8 +341,8 @@ export function PowerRankingsDashboard() {
   const isPreseason = edition.kind === "preseason";
   const isLatest = edition.id === editionsQuery.data?.latestEditionId;
 
-  async function handleCopyAsImage() {
-    const node = exportRef.current;
+  async function handleCopyAsImage(target: "card" | "full") {
+    const node = target === "card" ? shareCardRef.current : exportRef.current;
     if (!node || copyState === "copying") return;
 
     setExportError(null);
@@ -421,22 +423,55 @@ export function PowerRankingsDashboard() {
             <span className="invisible text-xs font-medium" aria-hidden>
               Copy
             </span>
-            <Button
-              variant="outline"
-              size="lg"
-              className="gap-1.5"
-              disabled={copyState === "copying"}
-              onClick={() => {
-                void handleCopyAsImage();
-              }}
-            >
-              {copyState === "copied" ? <CheckIcon /> : <ClipboardCopyIcon />}
-              {copyState === "copying"
-                ? "Copying…"
-                : copyState === "copied"
-                  ? "Copied"
-                  : "Copy as image"}
-            </Button>
+            <div className="flex">
+              <Button
+                variant="outline"
+                size="lg"
+                className="gap-1.5 rounded-r-none"
+                disabled={copyState === "copying"}
+                onClick={() => {
+                  void handleCopyAsImage("card");
+                }}
+              >
+                {copyState === "copied" ? <CheckIcon /> : <ClipboardCopyIcon />}
+                {copyState === "copying"
+                  ? "Copying…"
+                  : copyState === "copied"
+                    ? "Copied"
+                    : "Copy as image"}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      className="-ml-px rounded-l-none px-2"
+                      disabled={copyState === "copying"}
+                      aria-label="More copy options"
+                    />
+                  }
+                >
+                  <ChevronDownIcon className="opacity-60" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-56">
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void handleCopyAsImage("card");
+                    }}
+                  >
+                    Rankings card (for group chat)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void handleCopyAsImage("full");
+                    }}
+                  >
+                    Full page with write-ups
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </div>
       </div>
@@ -468,6 +503,20 @@ export function PowerRankingsDashboard() {
           </AlertDescription>
         </Alert>
       ) : null}
+
+      {/* Off-screen, fixed-width card captured by "Copy as image". */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed top-0 -left-[20000px]"
+      >
+        <PowerRankingsShareCard
+          ref={shareCardRef}
+          leagueName={leagueName}
+          editionLabel={edition.label}
+          dateLabel={formatPublishedAt(edition.publishedAt)}
+          rankings={rankings}
+        />
+      </div>
 
       <div
         ref={exportRef}

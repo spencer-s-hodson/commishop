@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { getSession } from "@/server/better-auth/server";
 import { db } from "@/server/db";
 import { fantasyLeague } from "@/server/db/schema";
+import { resolveImageMime } from "@/lib/image-mime";
 import { isEspnCustomLogoUrl } from "@/server/espn/logo-url";
 
 export async function GET(request: NextRequest) {
@@ -50,8 +51,12 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const contentType = upstream.headers.get("content-type") ?? "image/jpeg";
   const body = await upstream.arrayBuffer();
+  // ESPN can label uploads as octet-stream; sniff so exports can draw them.
+  const contentType = resolveImageMime(
+    upstream.headers.get("content-type"),
+    new Uint8Array(body),
+  );
 
   return new Response(body, {
     status: 200,

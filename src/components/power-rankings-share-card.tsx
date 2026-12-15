@@ -1,7 +1,6 @@
 import { forwardRef } from "react";
 
 import { BlurbText } from "@/components/blurb-text";
-import { CommishopLogo } from "@/components/commishop-logo";
 import type { PowerRankingRow } from "@/components/power-rankings-dashboard";
 
 /**
@@ -20,7 +19,7 @@ const DOWN = "#B42318";
 
 export const SHARE_CARD_WIDTH = 1080;
 /**
- * Max write-up content per page, so header + body + footer stay within about
+ * Max write-up content per page, so header + body stay within about
  * 1080×2340 — a modern phone screen (19.5:9), shown full-screen without zoom.
  */
 export const WRITEUP_PAGE_BODY_MAX = 2040;
@@ -228,7 +227,7 @@ export const PowerRankingsShareCard = forwardRef<
         ) : null}
       </header>
 
-      <ol style={{ listStyle: "none", margin: 0, padding: "12px 56px" }}>
+      <ol style={{ listStyle: "none", margin: 0, padding: "12px 56px 28px" }}>
         {rankings.map((row, index) => {
           const top = row.rank === 1;
           const owner = firstName(row.ownerName);
@@ -298,26 +297,6 @@ export const PowerRankingsShareCard = forwardRef<
           );
         })}
       </ol>
-
-      <footer
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "28px 56px 40px",
-          borderTop: `2px solid ${RULE}`,
-          color: MUTED,
-          fontSize: 24,
-        }}
-      >
-        <span style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <CommishopLogo size={40} />
-          <span style={{ color: INK, fontWeight: 800, fontSize: 28 }}>
-            Commishop
-          </span>
-        </span>
-        <span>Power rankings · {dateLabel}</span>
-      </footer>
     </div>
   );
 });
@@ -496,7 +475,7 @@ export const PowerRankingsWriteupPage = forwardRef<
           {pageNumber}/{pageCount}
         </div>
       </header>
-      <div style={{ padding: "0 56px" }}>
+      <div style={{ padding: "0 56px 12px" }}>
         {rows.map((row, index) => (
           <WriteupBlock
             key={row.teamId}
@@ -506,21 +485,6 @@ export const PowerRankingsWriteupPage = forwardRef<
           />
         ))}
       </div>
-      <footer
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 14,
-          padding: "24px 56px 36px",
-          borderTop: `2px solid ${RULE}`,
-          color: INK,
-          fontWeight: 800,
-          fontSize: 26,
-        }}
-      >
-        <CommishopLogo size={36} />
-        Commishop
-      </footer>
     </div>
   );
 });

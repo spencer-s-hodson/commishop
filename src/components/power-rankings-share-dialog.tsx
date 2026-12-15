@@ -72,7 +72,7 @@ export function PowerRankingsShareButton({
   const [open, setOpen] = useState(false);
 
   const teamNames = rankings.map((row) => row.name);
-  const fileName = `${slug(leagueName)}-power-rankings-${slug(editionLabel)}.pdf`;
+  const fileName = `${slug(leagueName)}-${slug(editionLabel)}.pdf`;
 
   function release(current: SharePdf | null) {
     if (!current) return;
